@@ -10,7 +10,7 @@ from ..core.config import load_config, save_config
 from ..dl import bili
 from ..dl.engine import Engine
 from . import runner as runner_mod
-from .ui_login import open_login_dialog
+from .ui_login import open_cookie_dialog, open_login_dialog
 
 QUALITY_CHOICES = [
     ("1080P+（大会员）", 2160),
@@ -90,7 +90,10 @@ class MainWindow(tk.Tk):
         self.login_var = tk.StringVar(value="B 站：未登录")
         ttk.Label(bottom, textvariable=self.login_var).pack(side="left", padx=12)
         ttk.Button(bottom, text="打开目录", width=10, command=self._on_open_dir).pack(side="right")
-        ttk.Button(bottom, text="B 站登录", width=10, command=self._on_login).pack(side="right", padx=6)
+        ttk.Button(bottom, text="微信 Cookie", width=12, command=self._on_import_cookie).pack(
+            side="right", padx=6
+        )
+        ttk.Button(bottom, text="B 站登录", width=10, command=self._on_login).pack(side="right")
 
         self._refresh_login_state()
 
@@ -148,6 +151,12 @@ class MainWindow(tk.Tk):
         else:
             self.status_var.set("未完成登录")
         self._refresh_login_state()
+
+    def _on_import_cookie(self) -> None:
+        if open_cookie_dialog(self):
+            self.status_var.set("微信 Cookie 已保存，公众号文章可以重新解析了")
+        else:
+            self.status_var.set("未导入微信 Cookie")
 
     def _refresh_login_state(self) -> None:
         """Cookie 存在不等于有效，后台校验一次，避免用户以为已登录。"""

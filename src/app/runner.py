@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..core.config import AppConfig
-from ..dl import wechat
+from ..dl import cctv, wechat
 
 MIN_FREE_BYTES = 200 * 1024 * 1024
 COOKIE_SITE = "bilibili"
@@ -85,9 +85,16 @@ class TaskRunner:
         outdir = self.config.download_dir
         try:
             item.status = "probing"
+            extra = {}
             if wechat.is_wechat_url(item.url):
                 target_url, title = wechat.resolve(item.url)
                 item.title = title
+                extra = {"title_hint": title}
+            elif cctv.is_cctv_url(item.url):
+                # 央视页面自带画质只有 270P，走官方接口取最高码率直链
+                target_url, title, _height = cctv.resolve(item.url, self.config.max_height)
+                item.title = title
+                extra = {"force_generic": True, "title_hint": title}
             else:
                 info = self.engine.probe(item.url, COOKIE_SITE)
                 item.title = info.title
@@ -107,6 +114,7 @@ class TaskRunner:
                     self.config.max_height,
                     COOKIE_SITE,
                     lambda pct: self._on_progress(tid, item, pct),
+                    **extra,
                 )
             except Exception:
                 self._cleanup(outdir, before)

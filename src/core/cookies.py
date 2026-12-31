@@ -1,13 +1,16 @@
 """本地 Cookie 存取：Netscape 格式，yt-dlp 可直接作为 cookiefile 使用。"""
 
+import re
 import time
 from pathlib import Path
 
 from . import paths
 
 SITE_BILIBILI = "bilibili"
+SITE_WECHAT = "wechat"
 DEFAULT_DOMAIN = ".bilibili.com"
 _EXPIRE_SECONDS = 180 * 86400
+_SPLIT = re.compile(r"[;\r\n]+")
 
 
 def cookie_file(site: str) -> Path:
@@ -43,3 +46,17 @@ def load_cookies(site: str) -> dict:
 
 def has_cookies(site: str) -> bool:
     return bool(load_cookies(site))
+
+
+def parse_cookie_header(text: str) -> dict:
+    """把浏览器里复制的 Cookie 头拆成键值对，容忍换行、空格与末尾分号。"""
+    pairs = {}
+    for chunk in _SPLIT.split(text or ""):
+        chunk = chunk.strip()
+        if not chunk or chunk.startswith("#") or "=" not in chunk:
+            continue
+        name, _, value = chunk.partition("=")
+        name = name.strip()
+        if name:
+            pairs[name] = value.strip()
+    return pairs

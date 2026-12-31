@@ -9,12 +9,16 @@ from urllib.parse import urlparse
 
 import requests
 
+from ..core import cookies
 from . import sniffer
 
 GA_UA = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 "
     "(KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.40 NetType/WIFI Language/zh_CN"
 )
+REFERER = "https://mp.weixin.qq.com/"
+# 微信按 IP 风控时返回的拦截页（secitptpage/verify.html + 腾讯验证码）特征
+_BLOCKED = re.compile(r"环境异常|完成验证后即可继续访问|secitptpage|TCaptcha")
 
 _TITLE = re.compile(
     r'<h1[^>]*class="[^"]*rich_media_title[^"]*"[^>]*>(.*?)</h1>', re.S | re.I
@@ -35,9 +39,18 @@ def is_wechat_url(url: str) -> bool:
     return parsed.netloc.endswith("mp.weixin.qq.com") and parsed.path.startswith("/s")
 
 
+def _headers() -> dict:
+    """带上用户导入的 Cookie：微信对陌生 IP 会先弹人机验证，有登录态才放行。"""
+    headers = {"User-Agent": GA_UA, "Referer": REFERER}
+    pairs = cookies.load_cookies(cookies.SITE_WECHAT)
+    if pairs:
+        headers["Cookie"] = "; ".join("%s=%s" % (name, value) for name, value in pairs.items())
+    return headers
+
+
 def _fetch(url: str, timeout: int = 20) -> str:
     try:
-        resp = requests.get(url, timeout=(5, timeout), headers={"User-Agent": GA_UA})
+        resp = requests.get(url, timeout=(5, timeout), headers=_headers())
     except requests.RequestException as exc:
         raise ResolveError("打开公众号文章失败，请检查网络后重试") from exc
     if resp.status_code != 200:
@@ -90,6 +103,13 @@ def resolve(url: str, timeout: int = 20) -> tuple:
 
     if "wxv_" in page or "wxv_" in player_page:
         raise ResolveError("该视频为加密流（wxv_），暂不支持")
+    blocked = _BLOCKED.search(page) or _BLOCKED.search(player_page)
+    if blocked and "js_content" not in page and "rich_media_content" not in page:
+        raise ResolveError(
+            "未能取到文章正文：微信要求完成人机验证，请在浏览器打开该文章后点「微信 Cookie」导入再试"
+        )
     if "rich_media_content" not in page and "js_content" not in page:
-        raise ResolveError("未能取到文章正文（文章可能已删除，或需要人机验证），请先在浏览器打开确认")
+        raise ResolveError(
+            "未能取到文章正文（文章可能已删除，或需要人机验证），请导入微信 Cookie 后重试"
+        )
     raise ResolveError("未在文章中找到可下载的视频")

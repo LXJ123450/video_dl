@@ -1,4 +1,4 @@
-"""B 站扫码登录窗口。
+"""B 站扫码登录窗口与公众号 Cookie 导入窗口。
 
 所有网络请求都在工作线程里做，结果经 queue 交回 Tk 主线程，避免窗口冻结。
 """
@@ -7,10 +7,11 @@ import io
 import queue
 import threading
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 from PIL import Image, ImageTk
 
+from ..core import cookies
 from ..dl import bili
 
 
@@ -95,3 +96,36 @@ def open_login_dialog(parent) -> bool:
     refresh()
     parent.wait_window(dialog)
     return state["ok"]
+
+
+def open_cookie_dialog(parent) -> bool:
+    """粘贴浏览器里的公众号 Cookie，保存成功返回 True。"""
+    dialog = tk.Toplevel(parent)
+    dialog.title("导入微信 Cookie")
+    dialog.geometry("600x330")
+    dialog.transient(parent)
+    dialog.grab_set()
+
+    tip = (
+        "公众号文章被微信要求人机验证时，把浏览器里的 Cookie 导进来即可正常解析：\n"
+        "① 在浏览器打开该文章并完成验证；② 按 F12 → Network → 刷新页面；\n"
+        "③ 点第一个 mp.weixin.qq.com 的请求，复制请求头里 Cookie 的整段内容；\n"
+        "④ 粘贴到下面并保存（只存在本机，不会上传）。"
+    )
+    ttk.Label(dialog, text=tip, justify="left", wraplength=560).pack(pady=10)
+    box = tk.Text(dialog, height=8, wrap="char")
+    box.pack(fill="both", expand=True, padx=12)
+    saved = {"ok": False}
+
+    def save() -> None:
+        pairs = cookies.parse_cookie_header(box.get("1.0", "end"))
+        if not pairs:
+            messagebox.showwarning("内容为空", "请粘贴浏览器请求头里的 Cookie 整段内容", parent=dialog)
+            return
+        cookies.save_cookies(cookies.SITE_WECHAT, pairs, domain=".weixin.qq.com")
+        saved["ok"] = True
+        dialog.destroy()
+
+    ttk.Button(dialog, text="保存", width=10, command=save).pack(pady=10)
+    parent.wait_window(dialog)
+    return saved["ok"]

@@ -41,7 +41,15 @@ class Engine:
     def __init__(self, ffmpeg_dir=None):
         self.ffmpeg_dir = Path(ffmpeg_dir) if ffmpeg_dir else paths.ffmpeg_dir()
 
-    def _options(self, outdir: str, max_height: int, cookie_site, hook) -> dict:
+    def _options(
+        self,
+        outdir: str,
+        max_height: int,
+        cookie_site,
+        hook,
+        force_generic: bool = False,
+        title_hint: str = None,
+    ) -> dict:
         opts = {
             "quiet": True,
             "no_warnings": True,
@@ -55,6 +63,13 @@ class Engine:
             "postprocessors": [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}],
             "progress_hooks": [hook],
         }
+        if title_hint:
+            # 直链下载时 yt-dlp 拿不到标题，用上层解析出的节目标题命名
+            safe = naming.sanitize_filename(title_hint).replace("%", "%%")
+            opts["outtmpl"] = str(Path(outdir) / ("%s.%%(ext)s" % safe))
+        if force_generic:
+            # 直链（m3u8/mp4）必须走通用解析器，否则会被站点专用解析器抢走并报错
+            opts["force_generic_extractor"] = True
         if self.ffmpeg_dir.exists():
             opts["ffmpeg_location"] = str(self.ffmpeg_dir)
         if cookie_site and cookies.has_cookies(cookie_site):
@@ -92,6 +107,8 @@ class Engine:
         max_height: int,
         cookie_site: str,
         on_progress,
+        force_generic: bool = False,
+        title_hint: str = None,
     ) -> str:
         """下载并合并为 mp4，返回落盘路径；失败抛 DownloadError。"""
         finished = {"path": ""}
@@ -112,7 +129,9 @@ class Engine:
                 finished["path"] = payload.get("filename") or ""
                 on_progress(1.0)
 
-        opts = self._options(outdir, max_height, cookie_site, hook)
+        opts = self._options(
+            outdir, max_height, cookie_site, hook, force_generic=force_generic, title_hint=title_hint
+        )
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 ydl.download([url])

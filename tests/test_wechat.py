@@ -61,3 +61,38 @@ def test_blocked_page_reports_body_missing(monkeypatch):
         raise AssertionError("应抛 ResolveError")
     except wechat.ResolveError as exc:
         assert "正文" in str(exc)
+        assert "Cookie" in str(exc) or "验证" in str(exc)
+
+
+def test_verify_captcha_page_asks_for_cookie(monkeypatch):
+    """微信风控返回验证码页（secitptpage / TCaptcha）时，要明确提示导入 Cookie。"""
+    html = (
+        '<html><head><script src="https://captcha.gtimg.com/TCaptcha.js"></script>'
+        "</head><body>请完成验证</body></html>"
+    )
+    monkeypatch.setattr(wechat, "_fetch", lambda url, timeout=20: html)
+    try:
+        wechat.resolve("https://mp.weixin.qq.com/s/AbCdEf")
+        raise AssertionError("应抛 ResolveError")
+    except wechat.ResolveError as exc:
+        assert "验证" in str(exc)
+        assert "Cookie" in str(exc)
+
+
+def test_fetch_sends_imported_cookie(monkeypatch):
+    """导入的 Cookie 要带在请求头上，同时带上公众号 Referer。"""
+    seen = {}
+
+    class FakeResp:
+        status_code = 200
+        text = "<html></html>"
+
+    def fake_get(url, timeout=None, headers=None):
+        seen.update(headers or {})
+        return FakeResp()
+
+    monkeypatch.setattr(wechat.cookies, "load_cookies", lambda site: {"wxuin": "123"})
+    monkeypatch.setattr(wechat.requests, "get", fake_get)
+    wechat._fetch("https://mp.weixin.qq.com/s/AbCdEf")
+    assert seen["Cookie"] == "wxuin=123"
+    assert seen["Referer"].startswith("https://mp.weixin.qq.com")

@@ -7,8 +7,8 @@
 | A1 | 双击 exe 能开窗，无需安装 | **通过** | `dist\video_dl.exe`（52.4 MB）启动后进程存活 9 秒；源码级界面冒烟 `MainWindow` 创建 + `update()` 通过（输出 `gui-ok`） |
 | A2 | 未登录下 B 站视频可下载并播放 | **通过** | 真实下载 `https://www.bilibili.com/video/BV1GJ411x7h7`（480P），产出 `【官方 MV】... [BV1GJ411x7h7].mp4` 10.3 MB，ffmpeg faststart 成功 |
 | A3 | 扫码登录后能拿到 1080P 及以上 | **待人工验证** | 探测接口在未登录状态下已列出 `[1080, 720, 480, 360]`；实际高位下载需扫码，留给使用者操作 |
-| A4 | 公众号图文视频可下载 | **待人工验证** | 解析器与四级兜底均有单测（fixtures 覆盖 iframe 播放器页），真实文章需使用者提供链接 |
-| A5 | 央视节目页可下载 | **待人工验证** | 由 yt-dlp 内核覆盖，未做真实站点拉取 |
+| A4 | 公众号图文视频可下载 | **部分通过，待 Cookie 复测** | 真实链接被微信按 IP 风控（返回 `secitptpage/verify.html` 验证码页）。已实现「微信 Cookie」导入入口与请求头注入，缺少可用 Cookie 无法完成实网验证 |
+| A5 | 央视节目页可下载 | **通过** | 6 个节目页（tv/v.cctv.com）全部解析出 720P 档；实下载 `[视频]国家主席习近平发表二〇二七年新年贺词.mp4` 183.9 MB / 11:47 / 1280x720 + AAC |
 | A6 | 无效链接给出人话提示，不崩溃 | **通过** | 界面层拦截非 http(s) 输入并弹提示；引擎层 `friendly_error` 覆盖登录失效/403/私密三类，单测通过 |
 | A7 | 下载目录无 `.ts`/`.m4s`/`.webm` 残留 | **通过** | `.tmp\dl` 实测仅剩合并后的 `.mp4`，中间音轨 `f30280.m4a` 已被清理 |
 | A8 | 仓库不含 Cookie、日志、exe、venv | **通过** | `git ls-files` 无 `*.txt` 凭据、`*.log`、`dist/`、`vendor/`、`.venv` 条目 |
@@ -17,7 +17,7 @@
 
 ```
 .\.venv\Scripts\python.exe -m pytest tests -q
-42 passed
+56 passed
 ```
 
 ## 代码审查修复（第二轮）
@@ -42,8 +42,17 @@
 |---|---|---|---|
 | 1 | 真实下载返回的保存路径指向音轨分片 `标题 [id].f30280.m4a`，而磁盘上实际产出的是合并后的 `.mp4` | yt-dlp 最后一次 `finished` 回调上报的是最后完成的音轨，不是合并结果 | `engine.download` 增加分片后缀剥离与同名 `.mp4` 回查，并补回归测试 `test_download_returns_merged_mp4_when_hook_reports_stream_fragment`（先 RED 后 GREEN） |
 
+## 第三轮：央视高清与公众号 Cookie
+
+| # | 问题 | 处理 | 证据 |
+|---|---|---|---|
+| 1 | 央视视频只有 270P | 新增 `src/dl/cctv.py`：页面取 `guid` → 官方 `vdn` 接口 → `hls_h5e_url` 主播放列表按 `RESOLUTION` 选最高档（≤ 界面画质上限）→ 直链交给引擎 | 6 个节目页全为 720P；主播放列表只有 `480x270 / 640x360 / 1280x720` 三档，央视源最高即 720P |
+| 2 | 央视直链被 yt-dlp 的 CCTV 解析器抢走并报 `Unable to extract video id` | 引擎新增 `force_generic=True`（直链强制走通用解析器）与 `title_hint`（用节目标题命名落盘文件） | `test_download_direct_stream_uses_generic_and_title_hint` |
+| 3 | 公众号文章报「未能取到文章正文」 | 识别微信风控页（`secitptpage` / `TCaptcha` / 环境异常），提示导入 Cookie；`_fetch` 带 `Cookie` + `Referer` | 真实链接现提示「微信要求完成人机验证…点「微信 Cookie」导入」 |
+| 4 | 无法让工具带上浏览器登录态 | 新增「微信 Cookie」导入窗口：粘贴整段 Cookie → 解析成键值对 → 存 `%APPDATA%\video_dl\cookies\wechat.txt` | `test_parse_cookie_header_from_browser_paste`、`test_fetch_sends_imported_cookie` |
+
 ## 待使用者补测（需要登录态与真实链接）
 
 1. A3：点「B 站登录」扫码 → 下载同一视频 → 确认清晰度 ≥1080P
-2. A4：粘一篇含视频的公众号文章链接
-3. A5：粘一个央视节目页链接
+2. A4：在浏览器打开被风控的公众号文章完成验证 → 复制请求头 Cookie → 点「微信 Cookie」粘贴保存 → 重新下载
+3. 央视已实测通过；如需 1080P 请确认具体节目本身是否有 1080 源（新闻类节目最高 720P）

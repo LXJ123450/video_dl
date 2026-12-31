@@ -113,6 +113,46 @@ def test_probe_takes_first_entry_of_playlist(monkeypatch):
     assert info.title == "第一集"
 
 
+def test_download_direct_stream_uses_generic_and_title_hint(monkeypatch, tmp_path):
+    """央视/公众号拿到的是直链，必须强制走通用解析器，并用节目标题命名文件。"""
+    captured = {}
+
+    class SpyYDL(FakeYDL):
+        def __init__(self, opts):
+            captured.update(opts)
+            super().__init__(opts)
+
+    monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", SpyYDL)
+    engine.Engine().download(
+        "https://x/2000.m3u8",
+        str(tmp_path),
+        1080,
+        None,
+        lambda p: None,
+        force_generic=True,
+        title_hint="新闻联播 20261231",
+    )
+    assert captured["force_generic_extractor"] is True
+    assert "新闻联播 20261231" in captured["outtmpl"]
+    assert captured["outtmpl"].endswith(".%(ext)s")
+
+
+def test_download_title_hint_keeps_percent_literal(monkeypatch, tmp_path):
+    """标题里带 % 时必须转义，否则 yt-dlp 模板会解析失败。"""
+    captured = {}
+
+    class SpyYDL(FakeYDL):
+        def __init__(self, opts):
+            captured.update(opts)
+            super().__init__(opts)
+
+    monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", SpyYDL)
+    engine.Engine().download(
+        "https://x/a.m3u8", str(tmp_path), 1080, None, lambda p: None, title_hint="涨了100%"
+    )
+    assert "涨了100%%" in captured["outtmpl"]
+
+
 def test_progress_uses_total_bytes_estimate(monkeypatch, tmp_path):
     class EstimateYDL(FakeYDL):
         def download(self, urls):

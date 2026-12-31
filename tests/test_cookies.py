@@ -22,3 +22,18 @@ def test_file_is_netscape_format(tmp_path, monkeypatch):
     text = cookies.cookie_file("bilibili").read_text(encoding="utf-8")
     assert "Netscape HTTP Cookie File" in text
     assert "\tSESSDATA\tabc" in text
+
+
+def test_parse_cookie_header_from_browser_paste():
+    """浏览器复制的 Cookie 是一整行，也允许换行粘贴，都要能拆成键值对。"""
+    text = " wxuin=123; wwrt=abc=def;\n  ticket=xyz \n"
+    assert cookies.parse_cookie_header(text) == {
+        "wxuin": "123",
+        "wwrt": "abc=def",
+        "ticket": "xyz",
+    }
+
+
+def test_parse_cookie_header_ignores_garbage():
+    assert cookies.parse_cookie_header("") == {}
+    assert cookies.parse_cookie_header("没有等号的垃圾内容") == {}
