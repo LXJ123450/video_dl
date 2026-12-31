@@ -1,0 +1,113 @@
+"""yt-dlp 下载引擎封装：探测、下载、进度回调与人话错误。"""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import yt_dlp
+
+from ..core import cookies, naming, paths
+from . import bili
+
+
+@dataclass
+class VideoInfo:
+    title: str
+    duration: int
+    heights: list
+    site: str
+
+
+class DownloadError(Exception):
+    """引擎层异常，message 已是中文人话。"""
+
+
+def friendly_error(exc: Exception) -> str:
+    """把 yt-dlp 的英文异常翻成用户能看懂的一句话。"""
+    text = str(exc) or ""
+    low = text.lower()
+    if "sessdata" in low or "login" in low or "登录" in text:
+        return "B 站登录态已失效，请重新扫码登录"
+    if "403" in text or "风控" in text or "risk" in low:
+        return "站点拒绝了本次请求，请稍后重试或更换网络"
+    if "private" in low or "会员" in text or "premium" in low or "vip" in low:
+        return "该视频需要会员或已设为私密，当前账号无权限"
+    return text or "下载失败，原因未知"
+
+
+class Engine:
+    def __init__(self, ffmpeg_dir=None):
+        self.ffmpeg_dir = Path(ffmpeg_dir) if ffmpeg_dir else paths.ffmpeg_dir()
+
+    def _options(self, outdir: str, max_height: int, cookie_site, hook) -> dict:
+        opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "socket_timeout": 20,
+            "retries": 2,
+            "format": bili.format_selector(max_height),
+            "outtmpl": naming.build_outtmpl(outdir),
+            "merge_output_format": "mp4",
+            "postprocessors": [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}],
+            "progress_hooks": [hook],
+        }
+        if self.ffmpeg_dir.exists():
+            opts["ffmpeg_location"] = str(self.ffmpeg_dir)
+        if cookie_site and cookies.has_cookies(cookie_site):
+            opts["cookiefile"] = str(cookies.cookie_file(cookie_site))
+        return opts
+
+    def probe(self, url: str, cookie_site: str = None) -> VideoInfo:
+        """探测标题与可选画质，不落盘。"""
+        opts = self._options(str(paths.default_download_dir()), 2160, cookie_site, lambda _p: None)
+        opts.pop("outtmpl", None)
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=False) or {}
+        except Exception as exc:  # noqa: BLE001 - 统一翻译成中文提示
+            raise DownloadError(friendly_error(exc)) from exc
+        heights = sorted(
+            {int(f["height"]) for f in (info.get("formats") or []) if f.get("height")},
+            reverse=True,
+        )
+        return VideoInfo(
+            title=info.get("title") or "未命名视频",
+            duration=int(info.get("duration") or 0),
+            heights=heights,
+            site=info.get("extractor_key") or "",
+        )
+
+    def download(
+        self,
+        url: str,
+        outdir: str,
+        max_height: int,
+        cookie_site: str,
+        on_progress,
+    ) -> str:
+        """下载并合并为 mp4，返回落盘路径；失败抛 DownloadError。"""
+        finished = {"path": ""}
+
+        def hook(payload):
+            status = payload.get("status")
+            if status == "downloading":
+                total = payload.get("total_bytes") or payload.get("total_estimate") or 0
+                done = payload.get("downloaded_bytes") or 0
+                if total:
+                    on_progress(max(0.0, min(1.0, float(done) / float(total))))
+            elif status == "finished":
+                finished["path"] = payload.get("filename") or ""
+                on_progress(1.0)
+
+        opts = self._options(outdir, max_height, cookie_site, hook)
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.download([url])
+        except Exception as exc:  # noqa: BLE001
+            raise DownloadError(friendly_error(exc)) from exc
+        path = finished["path"]
+        if path and not path.lower().endswith(".mp4"):
+            remuxed = Path(path).with_suffix(".mp4")
+            if remuxed.exists():
+                return str(remuxed)
+        return path
