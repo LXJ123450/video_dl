@@ -65,3 +65,19 @@ def test_friendly_error_explains_expired_login():
 
 def test_friendly_error_passthrough_unknown():
     assert "奇怪的错误" in engine.friendly_error(Exception("奇怪的错误"))
+
+
+def test_download_returns_merged_mp4_when_hook_reports_stream_fragment(monkeypatch, tmp_path):
+    """真实站点最后一次 finished 回调是音轨分片，必须返回合并后的 mp4。"""
+    merged = tmp_path / "标题 [BV1].mp4"
+    merged.write_bytes(b"x")
+
+    class FragmentYDL(FakeYDL):
+        def download(self, urls):
+            hook = self.opts["progress_hooks"][0]
+            hook({"status": "finished", "filename": str(tmp_path / "标题 [BV1].f30280.m4a")})
+            return 0
+
+    monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", FragmentYDL)
+    path = engine.Engine().download("https://x", str(tmp_path), 480, None, lambda p: None)
+    assert path == str(merged)
