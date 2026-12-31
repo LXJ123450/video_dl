@@ -1,12 +1,15 @@
 """yt-dlp 下载引擎封装：探测、下载、进度回调与人话错误。"""
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 import yt_dlp
 
-from ..core import cookies, naming, paths
+from ..core import cookies, ffmpeg as ffmpeg_tool, naming, paths
 from . import bili
+
+_FRAGMENT_SUFFIX = re.compile(r"\.f\d+\.[a-z0-9]+$", re.I)
 
 
 @dataclass
@@ -106,8 +109,22 @@ class Engine:
         except Exception as exc:  # noqa: BLE001
             raise DownloadError(friendly_error(exc)) from exc
         path = finished["path"]
-        if path and not path.lower().endswith(".mp4"):
-            remuxed = Path(path).with_suffix(".mp4")
-            if remuxed.exists():
-                return str(remuxed)
-        return path
+        if not path:
+            return path
+        resolved = Path(path)
+        if resolved.suffix.lower() == ".mp4" and resolved.exists():
+            return _finalize(resolved)
+        # 分 P/音轨中间文件形如「标题 [id].f30280.m4a」，合并结果在同名 .mp4
+        base = _FRAGMENT_SUFFIX.sub("", resolved.name)
+        for candidate in (resolved.with_name(base + ".mp4"), resolved.with_suffix(".mp4")):
+            if candidate.exists():
+                return _finalize(candidate)
+        return _finalize(resolved)
+
+
+def _finalize(path: Path) -> str:
+    """给成品做 faststart（moov 前置），失败不影响交付。"""
+    try:
+        return ffmpeg_tool.faststart(str(path))
+    except Exception:  # noqa: BLE001 - 兼容性优化，失败不阻断
+        return str(path)
