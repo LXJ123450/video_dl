@@ -5,12 +5,26 @@ import queue
 import shutil
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 
 from ..core.config import AppConfig
 from ..dl import wechat
 
 MIN_FREE_BYTES = 200 * 1024 * 1024
 COOKIE_SITE = "bilibili"
+# 失败任务需要清理的中间文件后缀
+FRAGMENT_SUFFIXES = (".part", ".m4a", ".m4s", ".webm", ".ts", ".ytdl")
+
+
+def _ensure_dir_writable(directory: str) -> None:
+    """真实写一次探测文件：Windows 上 os.access 对只读目录并不可靠。"""
+    try:
+        os.makedirs(directory, exist_ok=True)
+        probe = Path(directory) / (".video_dl_probe_%d" % os.getpid())
+        probe.write_bytes(b"")
+        probe.unlink()
+    except OSError as exc:
+        raise RuntimeError("下载目录不可写，请更换目录") from exc
 
 
 @dataclass
@@ -80,20 +94,23 @@ class TaskRunner:
                 target_url = item.url
             self.events.put(("title", tid, item.title))
 
-            os.makedirs(outdir, exist_ok=True)
-            if not os.access(outdir, os.W_OK):
-                raise RuntimeError("下载目录不可写，请更换目录")
+            _ensure_dir_writable(outdir)
             if shutil.disk_usage(outdir).free < MIN_FREE_BYTES:
                 raise RuntimeError("磁盘剩余空间不足 200MB，请清理后重试")
 
             item.status = "running"
-            saved = self.engine.download(
-                target_url,
-                outdir,
-                self.config.max_height,
-                COOKIE_SITE,
-                lambda pct: self._on_progress(tid, item, pct),
-            )
+            before = set(os.listdir(outdir))
+            try:
+                saved = self.engine.download(
+                    target_url,
+                    outdir,
+                    self.config.max_height,
+                    COOKIE_SITE,
+                    lambda pct: self._on_progress(tid, item, pct),
+                )
+            except Exception:
+                self._cleanup(outdir, before)
+                raise
             item.saved_path = saved or ""
             item.progress = 1.0
             item.status = "done"
@@ -106,3 +123,16 @@ class TaskRunner:
     def _on_progress(self, tid: int, item: TaskItem, pct: float) -> None:
         item.progress = float(pct)
         self.events.put(("progress", tid, item.progress))
+
+    @staticmethod
+    def _cleanup(outdir: str, before: set) -> None:
+        """清掉本次失败任务新产生的中间文件，避免用户拷走无法播放的碎片。"""
+        try:
+            for name in set(os.listdir(outdir)) - before:
+                if name.lower().endswith(FRAGMENT_SUFFIXES):
+                    try:
+                        os.remove(os.path.join(outdir, name))
+                    except OSError:
+                        pass
+        except OSError:
+            pass

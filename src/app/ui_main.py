@@ -2,6 +2,7 @@
 
 import os
 import queue
+import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -86,6 +87,8 @@ class MainWindow(tk.Tk):
         bottom.pack(fill="x")
         self.status_var = tk.StringVar(value="就绪")
         ttk.Label(bottom, textvariable=self.status_var).pack(side="left")
+        self.login_var = tk.StringVar(value="B 站：未登录")
+        ttk.Label(bottom, textvariable=self.login_var).pack(side="left", padx=12)
         ttk.Button(bottom, text="打开目录", width=10, command=self._on_open_dir).pack(side="right")
         ttk.Button(bottom, text="B 站登录", width=10, command=self._on_login).pack(side="right", padx=6)
 
@@ -147,7 +150,16 @@ class MainWindow(tk.Tk):
         self._refresh_login_state()
 
     def _refresh_login_state(self) -> None:
-        self.login_hint = "已登录" if bili.is_logged_in() else "未登录"
+        """Cookie 存在不等于有效，后台校验一次，避免用户以为已登录。"""
+        if not bili.is_logged_in():
+            self.login_var.set("B 站：未登录")
+            return
+        self.login_var.set("B 站：校验中…")
+
+        def worker() -> None:
+            self.events.put(("login", 0, bili.verify_login()))
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _persist_config(self) -> None:
         self.app_config.download_dir = self.dir_var.get().strip() or self.app_config.download_dir
@@ -174,6 +186,13 @@ class MainWindow(tk.Tk):
 
     def _apply_event(self, kind: str, tid: int, payload) -> None:
         if kind == "idle":
+            return
+        if kind == "login":
+            if payload:
+                self.login_var.set("B 站：已登录")
+            else:
+                self.login_var.set("B 站：登录态已失效")
+                self.status_var.set("B 站登录态已失效，请点「B 站登录」重新扫码")
             return
         iid = self._rows.get(tid)
         if iid is None:

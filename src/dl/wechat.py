@@ -80,6 +80,9 @@ def resolve(url: str, timeout: int = 20) -> tuple:
         return hit.group(0), title
 
     # ④ 通用直链嗅探兜底
+    # 加密流要排在兜底之前：页面里若混有别的直链，先下错内容比报错更糟
+    if "wxv_" in page:
+        raise ResolveError("该视频为加密流（wxv_），暂不支持")
     for candidate in (page, player_page):
         found = sniffer.find_media_url(candidate, url)
         if found:

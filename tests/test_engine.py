@@ -68,7 +68,6 @@ def test_friendly_error_passthrough_unknown():
 
 
 def test_download_returns_merged_mp4_when_hook_reports_stream_fragment(monkeypatch, tmp_path):
-    """真实站点最后一次 finished 回调是音轨分片，必须返回合并后的 mp4。"""
     merged = tmp_path / "标题 [BV1].mp4"
     merged.write_bytes(b"x")
 
@@ -81,3 +80,48 @@ def test_download_returns_merged_mp4_when_hook_reports_stream_fragment(monkeypat
     monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", FragmentYDL)
     path = engine.Engine().download("https://x", str(tmp_path), 480, None, lambda p: None)
     assert path == str(merged)
+
+
+def test_download_opts_limit_playlist_items(monkeypatch, tmp_path):
+    captured = {}
+
+    class SpyYDL(FakeYDL):
+        def __init__(self, opts):
+            captured.update(opts)
+            super().__init__(opts)
+
+    monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", SpyYDL)
+    engine.Engine().download("https://x", str(tmp_path), 1080, None, lambda p: None)
+    assert captured["playlist_items"] == "1"
+
+
+def test_probe_takes_first_entry_of_playlist(monkeypatch):
+    class PlaylistYDL(FakeYDL):
+        def extract_info(self, url, download=False):
+            return {
+                "_type": "playlist",
+                "entries": [
+                    {"title": "第一集", "duration": 10, "extractor_key": "BiliBili",
+                     "formats": [{"height": 1080}]},
+                    {"title": "第二集", "duration": 10, "extractor_key": "BiliBili",
+                     "formats": [{"height": 1080}]},
+                ],
+            }
+
+    monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", PlaylistYDL)
+    info = engine.Engine().probe("https://space.bilibili.com/1/video")
+    assert info.title == "第一集"
+
+
+def test_progress_uses_total_bytes_estimate(monkeypatch, tmp_path):
+    class EstimateYDL(FakeYDL):
+        def download(self, urls):
+            hook = self.opts["progress_hooks"][0]
+            hook({"status": "downloading", "downloaded_bytes": 5, "total_bytes_estimate": 10})
+            hook({"status": "finished", "filename": str(tmp_path / "a.mp4")})
+            return 0
+
+    monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", EstimateYDL)
+    seen = []
+    engine.Engine().download("https://x", str(tmp_path), 480, None, seen.append)
+    assert seen[0] == 0.5

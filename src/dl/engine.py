@@ -46,6 +46,7 @@ class Engine:
             "quiet": True,
             "no_warnings": True,
             "noplaylist": True,
+            "playlist_items": "1",
             "socket_timeout": 20,
             "retries": 2,
             "format": bili.format_selector(max_height),
@@ -69,6 +70,10 @@ class Engine:
                 info = ydl.extract_info(url, download=False) or {}
         except Exception as exc:  # noqa: BLE001 - 统一翻译成中文提示
             raise DownloadError(friendly_error(exc)) from exc
+        if info.get("_type") == "playlist":
+            # 合集 / 多 P / UP 主空间：只认第一个条目，绝不整列表展开
+            entries = [entry for entry in (info.get("entries") or []) if entry]
+            info = entries[0] if entries else {}
         heights = sorted(
             {int(f["height"]) for f in (info.get("formats") or []) if f.get("height")},
             reverse=True,
@@ -94,7 +99,12 @@ class Engine:
         def hook(payload):
             status = payload.get("status")
             if status == "downloading":
-                total = payload.get("total_bytes") or payload.get("total_estimate") or 0
+                total = (
+                    payload.get("total_bytes")
+                    or payload.get("total_bytes_estimate")
+                    or payload.get("total_estimate")
+                    or 0
+                )
                 done = payload.get("downloaded_bytes") or 0
                 if total:
                     on_progress(max(0.0, min(1.0, float(done) / float(total))))

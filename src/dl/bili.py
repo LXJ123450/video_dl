@@ -11,6 +11,7 @@ from ..core import cookies
 
 QR_GENERATE = "https://passport.bilibili.com/x/passport-login/web/qrcode/generate"
 QR_POLL = "https://passport.bilibili.com/x/passport-login/web/qrcode/poll"
+NAV_URL = "https://api.bilibili.com/x/web-interface/nav"
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
@@ -72,3 +73,29 @@ def format_selector(max_height: int) -> str:
 
 def is_logged_in() -> bool:
     return cookies.has_cookies(SITE)
+
+
+def _cookie_header() -> str:
+    pairs = cookies.load_cookies(SITE)
+    return "; ".join("%s=%s" % (name, value) for name, value in pairs.items())
+
+
+def _nav_json(header: str, timeout: int = 10) -> dict:
+    resp = requests.get(
+        NAV_URL,
+        timeout=(5, timeout),
+        headers={"User-Agent": UA, "Cookie": header},
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def verify_login(timeout: int = 10) -> bool:
+    """校验本地 Cookie 是否仍然有效；网络异常时按已登录处理，避免误报。"""
+    if not is_logged_in():
+        return False
+    try:
+        data = _nav_json(_cookie_header(), timeout=timeout)
+    except Exception:  # noqa: BLE001 - 网络问题不误判为登录失效
+        return True
+    return bool((data.get("data") or {}).get("isLogin"))

@@ -1,6 +1,7 @@
 """Task 9 测试：任务队列与工作线程。"""
 
 import queue
+from pathlib import Path
 
 from src.app import runner
 from src.dl.engine import VideoInfo
@@ -40,12 +41,31 @@ def test_wechat_url_uses_resolver(monkeypatch, tmp_path):
     assert task_runner.tasks[0].title == "公众号标题"
 
 
-def test_unwritable_dir_reports_chinese_error(monkeypatch, tmp_path):
-    monkeypatch.setattr(runner.os, "access", lambda p, m: False)
+def test_unwritable_dir_reports_chinese_error(tmp_path):
+    """下载目录被一个同名文件占位时，必须给出中文错误而不是 WinError。"""
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x", encoding="utf-8")
     q = queue.Queue()
-    task_runner = runner.TaskRunner(FakeEngine(), runner.AppConfig(str(tmp_path)), q)
+    task_runner = runner.TaskRunner(FakeEngine(), runner.AppConfig(str(blocker / "sub")), q)
     task_runner.submit("https://www.bilibili.com/video/BV1")
     task_runner.run_once()
     events = [q.get(timeout=1) for _ in range(q.qsize())]
     errors = [e[2] for e in events if e[0] == "error"]
     assert errors and "目录" in errors[0]
+
+
+def test_failed_download_cleans_fragments(tmp_path):
+    """下载失败后不能残留 .part / 音轨分片，否则用户拷走的是坏文件。"""
+
+    class FailingEngine(FakeEngine):
+        def download(self, url, outdir, max_height, cookie_site, on_progress):
+            (Path(outdir) / "v [BV1].f30280.m4a").write_bytes(b"x")
+            (Path(outdir) / "v [BV1].mp4.part").write_bytes(b"x")
+            raise RuntimeError("网络中断")
+
+    q = queue.Queue()
+    task_runner = runner.TaskRunner(FailingEngine(), runner.AppConfig(str(tmp_path)), q)
+    task_runner.submit("https://www.bilibili.com/video/BV1")
+    task_runner.run_once()
+    leftover = [p.name for p in tmp_path.iterdir()]
+    assert leftover == []

@@ -39,3 +39,14 @@ def test_resolve_falls_back_to_sniffer(monkeypatch):
     monkeypatch.setattr(wechat, "_fetch", lambda url, timeout=20: html)
     url, _ = wechat.resolve("https://mp.weixin.qq.com/s/AbCdEf")
     assert url == "https://cdn.x.com/a.mp4"
+
+
+def test_encrypted_stream_wins_over_sniffer(monkeypatch):
+    """加密流页面里即便混有直链，也必须先提示不支持，不能下载错的东西。"""
+    html = '<script>var v="https://cdn.x.com/a.mp4"; var t="wxv_abc"</script>'
+    monkeypatch.setattr(wechat, "_fetch", lambda url, timeout=20: html)
+    try:
+        wechat.resolve("https://mp.weixin.qq.com/s/AbCdEf")
+        raise AssertionError("应抛 ResolveError")
+    except wechat.ResolveError as exc:
+        assert "加密" in str(exc) or "暂不支持" in str(exc)

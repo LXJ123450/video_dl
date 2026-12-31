@@ -30,3 +30,26 @@ def test_poll_maps_success_and_reads_cookies(monkeypatch, tmp_path):
     assert status == "success"
     assert pairs["SESSDATA"] == "s1" and pairs["bili_jct"] == "j1"
     assert cookies.load_cookies("bilibili")["SESSDATA"] == "s1"
+
+
+def test_verify_login_false_when_cookie_expired(monkeypatch, tmp_path):
+    monkeypatch.setattr(paths, "appdata_dir", lambda: tmp_path)
+    cookies.save_cookies("bilibili", {"SESSDATA": "old"})
+    monkeypatch.setattr(
+        bili, "_nav_json", lambda header, timeout=10: {"data": {"isLogin": False}}
+    )
+    assert bili.verify_login() is False
+
+
+def test_verify_login_true_when_cookie_valid(monkeypatch, tmp_path):
+    monkeypatch.setattr(paths, "appdata_dir", lambda: tmp_path)
+    cookies.save_cookies("bilibili", {"SESSDATA": "new"})
+    monkeypatch.setattr(
+        bili, "_nav_json", lambda header, timeout=10: {"data": {"isLogin": True}}
+    )
+    assert bili.verify_login() is True
+
+
+def test_verify_login_false_without_cookie(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "appdata_dir", lambda: tmp_path)
+    assert bili.verify_login() is False
