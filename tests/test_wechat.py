@@ -50,3 +50,14 @@ def test_encrypted_stream_wins_over_sniffer(monkeypatch):
         raise AssertionError("应抛 ResolveError")
     except wechat.ResolveError as exc:
         assert "加密" in str(exc) or "暂不支持" in str(exc)
+
+
+def test_blocked_page_reports_body_missing(monkeypatch):
+    """微信风控/文章删除时返回的页面没有正文，错误提示要说清是正文没取到。"""
+    html = "<html><head><title>微信公众平台</title></head><body>环境异常</body></html>"
+    monkeypatch.setattr(wechat, "_fetch", lambda url, timeout=20: html)
+    try:
+        wechat.resolve("https://mp.weixin.qq.com/s/AbCdEf")
+        raise AssertionError("应抛 ResolveError")
+    except wechat.ResolveError as exc:
+        assert "正文" in str(exc)

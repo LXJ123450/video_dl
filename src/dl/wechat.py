@@ -90,4 +90,6 @@ def resolve(url: str, timeout: int = 20) -> tuple:
 
     if "wxv_" in page or "wxv_" in player_page:
         raise ResolveError("该视频为加密流（wxv_），暂不支持")
+    if "rich_media_content" not in page and "js_content" not in page:
+        raise ResolveError("未能取到文章正文（文章可能已删除，或需要人机验证），请先在浏览器打开确认")
     raise ResolveError("未在文章中找到可下载的视频")
