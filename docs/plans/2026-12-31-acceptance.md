@@ -17,8 +17,24 @@
 
 ```
 .\.venv\Scripts\python.exe -m pytest tests -q
-34 passed
+42 passed
 ```
+
+## 代码审查修复（第二轮）
+
+独立审查者发现的问题已修，每条都先写失败测试再改实现：
+
+| # | 问题 | 修复 | 回归测试 |
+|---|---|---|---|
+| 1 | `noplaylist` 对纯 playlist 提取器无效，粘合集/UP 主空间会整列表下载 | 加 `playlist_items=1`；`probe` 遇 `_type=playlist` 只取第一条 | `test_download_opts_limit_playlist_items`、`test_probe_takes_first_entry_of_playlist` |
+| 2 | Cookie 文件存在即视为已登录，过期后静默给 480P，界面也不显示登录状态 | 新增 `bili.verify_login()` 走 nav 接口校验；界面常驻显示「B 站：未登录/校验中/已登录/登录态已失效」 | `test_verify_login_false_when_cookie_expired` 等 3 条 |
+| 3 | 进度用的是不存在的 `total_estimate` 键，HLS/公众号永远 0% | 改为 `total_bytes → total_bytes_estimate → total_estimate` 依次回退 | `test_progress_uses_total_bytes_estimate` |
+| 4 | Windows 上 `os.access(W_OK)` 对只读目录返回 True，预检形同虚设 | 改为真实写一个探测文件再删除，失败抛中文错误 | `test_unwritable_dir_reports_chinese_error`（用同名文件占位目录） |
+| 5 | 加密流判断排在嗅探兜底之后，页面混有直链时会下错内容 | 把 `wxv_` 判定提到兜底之前 | `test_encrypted_stream_wins_over_sniffer` |
+| 6 | 扫码轮询在 Tk 主线程同步发请求，弱网时窗口假死 | 轮询与取二维码都挪到工作线程，结果经 queue 回主线程 | 手工冒烟 `gui-ok` |
+| 7 | 下载失败后残留 `.part` / 音轨分片，用户会拷走坏文件 | 失败时按「下载前快照」清理本次新增的中间文件 | `test_failed_download_cleans_fragments` |
+
+**Deferred（记录在案，未改）**：`naming.sanitize_filename` 目前无调用方（落盘名由 yt-dlp 清洗）；配置里的 `concurrent`/`retries` 尚未接线；关窗时只置停止位、未 `join` 工作线程。
 
 ## 本次发现的 BUG
 
